@@ -1,0 +1,27 @@
+{
+  "name": "pi-xh-resilience",
+  "version": "1.0.0",
+  "description": "Auto-resume after network errors, background-task stall watchdog and coalesced task wake-ups for Pi.",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "pi-extension"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/XRH66/pi-xh-resilience.git"
+  },
+  "homepage": "https://github.com/XRH66/pi-xh-resilience#readme",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "scripts": {
+    "test": "node --test index.test.ts index.claude.test.ts arbiter.test.ts arbiter.claude.test.ts"
+  }
+}
