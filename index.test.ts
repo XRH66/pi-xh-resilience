@@ -3,16 +3,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as path from "node:path";
-import xhResilience, {
-  createXhResilience,
-  isNetworkModelErrorText,
-  modelErrorHttpStatus,
-  countResumeAttempts,
-  resolveStallThresholdMs,
-  resolveCoalesceMs,
-  resolveCoalesceEnabled,
-  rewriteBgRunCompletionGuidance,
-} from "./index.ts";
+import xhResilience, { createXhResilience } from "./index.ts";
+import { countResumeAttempts, isNetworkModelErrorText, modelErrorHttpStatus } from "./resumeRules.ts";
+import { resolveCoalesceEnabled } from "./backgroundTasks.ts";
+import { rewriteBgRunCompletionGuidance } from "./bgTaskInfo.ts";
 
 // ---------------------------------------------------------------------------
 // Fakes: clock/timers, Pi API, session branch helpers
@@ -305,9 +299,6 @@ test("网络错误判定：状态码与传输层关键词和前端一致", () =>
   ]) {
     assert.equal(isNetworkModelErrorText(text), false, text);
   }
-  assert.equal(resolveStallThresholdMs({}), 600_000);
-  assert.equal(resolveStallThresholdMs({ XH_BG_STALL_MINUTES: "1" }), 60_000);
-  assert.equal(resolveStallThresholdMs({ XH_BG_STALL_MINUTES: "bad" }), 600_000);
 });
 
 // ---------------------------------------------------------------------------
@@ -459,6 +450,7 @@ test("等待期间用户输入取消本次续跑", async () => {
   assert.equal(clock.timeoutCount, 1);
   clock.advance(10_000);
   await fake.emit("input", { type: "input", text: "我先问个问题", source: "interactive" }, ctx);
+  await fake.emit("before_agent_start", { type: "before_agent_start" }, ctx);
   assert.equal(clock.timeoutCount, 0);
   clock.advance(500_000);
   assert.equal(fake.messages.length, 0);
@@ -612,7 +604,7 @@ test("看门狗：静默超过阈值只报一次，输出增长后重新计时",
   assert.equal(first.message.display, true);
   assert.equal(
     first.message.content,
-    "[XH_BG_WAKE] 1 background task may be stalled: 重建销售索引 (no output for 1m, may be stuck). See the notifications above.",
+    "[XH_BG_WAKE] 1 background task may be stalled: 重建销售索引 (no output for 1m, may be stuck). Check its output with bg_logs; stop it with bg_kill if it is stuck.",
   );
   assert.deepEqual(first.message.details, {
     tasks: [],
@@ -951,11 +943,7 @@ function wakeMessages(fake: any) {
   return fake.messages.filter((entry: any) => entry.message.customType === "xh_bg_wake");
 }
 
-test("合并唤醒：环境变量解析（默认 5 秒，上限固定 15 秒，off 关闭）", () => {
-  assert.equal(resolveCoalesceMs({}), 5_000);
-  assert.equal(resolveCoalesceMs({ XH_BG_COALESCE_MS: "2500" }), 2_500);
-  assert.equal(resolveCoalesceMs({ XH_BG_COALESCE_MS: "60000" }), 15_000);
-  assert.equal(resolveCoalesceMs({ XH_BG_COALESCE_MS: "nope" }), 5_000);
+test("合并唤醒：XH_BG_COALESCE=off 关闭", () => {
   assert.equal(resolveCoalesceEnabled({}), true);
   assert.equal(resolveCoalesceEnabled({ XH_BG_COALESCE: "off" }), false);
   assert.equal(resolveCoalesceEnabled({ XH_BG_COALESCE: "OFF" }), false);
@@ -1310,7 +1298,7 @@ test("看门狗：模型输出中到阈值不发、暂存；agent_settled 时仍
   assert.equal(stalls.length, 1);
   assert.equal(
     stalls[0].message.content,
-    "[XH_BG_WAKE] 1 background task may be stalled: 长任务 (no output for 1m, may be stuck). See the notifications above.",
+    "[XH_BG_WAKE] 1 background task may be stalled: 长任务 (no output for 1m, may be stuck). Check its output with bg_logs; stop it with bg_kill if it is stuck.",
   );
   assert.deepEqual(stalls[0].message.details, {
     tasks: [],

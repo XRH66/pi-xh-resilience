@@ -5,9 +5,11 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createXhResilience, summarizeProcessTree } from "./index.ts";
-import { createArbiter, isValidSessionId } from "./arbiter.ts";
-import { XH_RESILIENCE_ITEMS } from "./xhConfig.ts";
+import { createXhResilience } from "./index.ts";
+import { summarizeProcessTree } from "./processTree.ts";
+import { createArbiter } from "./arbiter.ts";
+import { isValidSessionId } from "./arbiterStateFile.ts";
+import { RESILIENCE_SETTINGS } from "./xhConfig.ts";
 
 const roots: string[] = [];
 after(() => {

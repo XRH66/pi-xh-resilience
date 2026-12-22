@@ -3,15 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as path from "node:path";
-import xhResilience, {
-  createXhResilience,
-  isNetworkModelErrorText,
-  modelErrorHttpStatus,
-  countResumeAttempts,
-  resolveStallThresholdMs,
-  resolveCoalesceMs,
-  resolveCoalesceEnabled,
-} from "./index.ts";
+import xhResilience, { createXhResilience } from "./index.ts";
+import { countResumeAttempts, isNetworkModelErrorText, modelErrorHttpStatus } from "./resumeRules.ts";
+import { resolveCoalesceEnabled } from "./backgroundTasks.ts";
 
 // ---------------------------------------------------------------------------
 // Fakes: clock/timers, Pi API, session branch helpers

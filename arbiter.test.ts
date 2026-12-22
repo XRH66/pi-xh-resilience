@@ -5,9 +5,11 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createXhResilience, summarizeProcessTree } from "./index.ts";
-import { createArbiter, isValidSessionId } from "./arbiter.ts";
-import { XH_RESILIENCE_ITEMS } from "./xhConfig.ts";
+import { createXhResilience } from "./index.ts";
+import { summarizeProcessTree } from "./processTree.ts";
+import { createArbiter } from "./arbiter.ts";
+import { isValidSessionId } from "./arbiterStateFile.ts";
+import { RESILIENCE_SETTINGS } from "./xhConfig.ts";
 
 const roots: string[] = [];
 after(() => {
@@ -975,6 +977,7 @@ test("状态文件：字段齐全，finalSettled 随运行中任务、队列、�
     "lastSettledAt",
     "alerts",
     "pending",
+    "ownerPid",
     "updatedAt",
   ]);
   assert.equal(state.sessionId, "sess-1");
@@ -1021,7 +1024,7 @@ test("状态文件：字段齐全，finalSettled 随运行中任务、队列、�
   assert.deepEqual(fs.readdirSync(stateDir(root)), ["sess-1.json"]);
 });
 
-test("状态文件：非法会话 id 一律不写文件；session_start 清理超过 24 小时未更新的旧文件", async () => {
+test("状态文件：非法会话 id 一律不写文件；session_start 清理超过 30 天未更新的旧文件", async () => {
   const badIds: any[] = ["../evil", "a/b", "a\\b", "bad.id", "", "x".repeat(129), "a b", null, undefined];
   for (const bad of badIds) {
     const { fake, ctx, root } = setup({ sessionId: bad });
@@ -1043,12 +1046,12 @@ test("状态文件：非法会话 id 一律不写文件；session_start 清理�
   const freshFile = path.join(dir, "fresh-session.json");
   fs.writeFileSync(oldFile, "{}", "utf8");
   fs.writeFileSync(freshFile, "{}", "utf8");
-  fs.utimesSync(oldFile, new Date(start - 25 * 3_600_000), new Date(start - 25 * 3_600_000));
-  fs.utimesSync(freshFile, new Date(start - 1 * 3_600_000), new Date(start - 1 * 3_600_000));
+  fs.utimesSync(oldFile, new Date(start - 31 * 24 * 3_600_000), new Date(start - 31 * 24 * 3_600_000));
+  fs.utimesSync(freshFile, new Date(start - 60 * 3_600_000), new Date(start - 60 * 3_600_000));
   const { fake, ctx } = setup({ piAgentRoot: root, start });
   await startSession(fake, ctx);
-  assert.equal(fs.existsSync(oldFile), false, "超过 24 小时未更新的删除");
-  assert.equal(fs.existsSync(freshFile), true, "24 小时内的保留");
+  assert.equal(fs.existsSync(oldFile), false, "超过 30 天未更新的删除");
+  assert.equal(fs.existsSync(freshFile), true, "停了一个周末的保留");
   assert.equal(fs.existsSync(path.join(dir, "sess-1.json")), true, "当前会话状态写入");
 });
 
@@ -1855,7 +1858,7 @@ test("第八批恢复5：状态文件 pending 写入终态与 stall 队列，重
   assert.deepEqual(state.pending.map((item: any) => item.kind), ["terminal", "terminal", "stall"]);
   assert.deepEqual(state.pending[0], { kind: "terminal", taskId: "t-a", taskName: "任务A", status: "completed", at: start });
   assert.deepEqual(state.pending[1], { kind: "terminal", taskId: "t-b", taskName: "任务B", status: "failed", at: start });
-  assert.deepEqual(state.pending[2], { kind: "stall", taskId: "t-s", taskName: "疑似卡住任务", status: "stalled", at: start + 60_000 });
+  assert.deepEqual(state.pending[2], { kind: "stall", taskId: "t-s", taskName: "疑似卡住任务", status: "stalled:1", at: start + 60_000 });
   for (const item of state.pending) {
     assert.deepEqual(Object.keys(item), ["kind", "taskId", "taskName", "status", "at"]);
   }
@@ -1965,34 +1968,249 @@ test("第八批恢复7：恢复队列遇门禁进行中不补发；门禁走完�
   assert.deepEqual(state.pending, []);
 });
 
-test("第八批恢复8：超过 24 小时未更新的状态文件照旧清理，不恢复其中 autoTurns / 告警 / pending", async () => {
+test("第八批恢复8：自己的状态文件停了几天甚至超过 30 天，也先读回再清理", async () => {
   const start = 1_800_000_000_000;
-  const root = newRoot();
-  writeStateFile(root, {
-    sessionId: "sess-1",
-    queueLength: 1,
-    paused: "budget",
-    autoTurns: 5,
-    maxAutoTurns: 6,
-    runningBgTasks: 0,
-    finalSettled: false,
-    lastSettledAt: start - 25 * 3_600_000,
-    alerts: [
-      { id: "budget-old", kind: "budget_paused", taskId: null, taskName: null, text: "自动唤醒已连续 5 轮，已暂停，等你看一下", createdAt: start - 25 * 3_600_000, resolved: false },
-    ],
-    pending: [{ kind: "terminal", taskId: "t-old", taskName: "旧任务", status: "failed", at: start - 25 * 3_600_000 }],
-    updatedAt: start - 25 * 3_600_000,
-  });
-  const { clock, fake, ctx } = setup({ piAgentRoot: root, start });
-  await fake.emit("session_start", { type: "session_start", reason: "resume" }, ctx);
-  const state = readState(root);
-  assert.equal(state.autoTurns, 0, "旧状态文件被清理，不恢复 autoTurns");
-  assert.deepEqual(state.alerts, []);
-  assert.deepEqual(state.pending, []);
-  assert.equal(state.queueLength, 0);
-  assert.equal(state.paused, null);
-  assert.equal(clock.timeoutCount, 0);
-  clock.advance(60_000);
+  for (const age of [60 * 3_600_000, 40 * 24 * 3_600_000]) {
+    const root = newRoot();
+    writeStateFile(root, {
+      sessionId: "sess-1",
+      queueLength: 1,
+      paused: "budget",
+      autoTurns: 6,
+      maxAutoTurns: 6,
+      runningBgTasks: 0,
+      finalSettled: false,
+      lastSettledAt: start - age,
+      alerts: [
+        { id: "budget-old", kind: "budget_paused", taskId: null, taskName: null, text: "自动唤醒已暂停", createdAt: start - age, resolved: false },
+      ],
+      pending: [{ kind: "terminal", taskId: "t-old", taskName: "旧任务", status: "failed", at: start - age }],
+      updatedAt: start - age,
+    });
+    const { fake, ctx } = setup({ piAgentRoot: root, start });
+    await fake.emit("session_start", { type: "session_start", reason: "resume" }, ctx);
+    const state = readState(root);
+    assert.equal(state.autoTurns, 6);
+    assert.equal(state.alerts.length, 1);
+    assert.equal(state.pending.length, 1);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 后端审计 R1–R5、A1–A3
+// ---------------------------------------------------------------------------
+
+const T0 = 1_800_000_000_000;
+
+async function settle(fake: any, ctx: any) {
+  await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+}
+
+/** 出错一次、等续跑发出、把续跑消息记进分支。 */
+async function failAndResume(s: ReturnType<typeof setup>) {
+  pushError(s.branch, "Connection error.", s.clock.nowMs);
+  await settle(s.fake, s.ctx);
+  s.clock.advance(120_000);
+  const sent = resumeMessages(s.fake).at(-1).message;
+  pushCustomMessage(s.branch, "xh_net_resume", sent.content, sent.details, s.clock.nowMs);
+}
+
+async function exhaustResumes(s: ReturnType<typeof setup>) {
+  for (let i = 0; i < 3; i++) await failAndResume(s);
+  pushError(s.branch, "Connection error.", s.clock.nowMs);
+  await settle(s.fake, s.ctx);
+}
+
+const openAlerts = (root: string) => readState(root).alerts.filter((alert: any) => !alert.resolved);
+
+test("R1 用户发新消息后续跑次数重新算；扩展代发的消息和续跑本身不清零", async () => {
+  const s = setup();
+  await startSession(s.fake, s.ctx);
+  await exhaustResumes(s);
+  assert.equal(resumeMessages(s.fake).length, 3);
+
+  // 扩展代发：不清零。
+  await s.fake.emit("input", { type: "input", text: "扩展代发", source: "extension" }, s.ctx);
+  for (const entry of s.fake.entries) pushCustomEntry(s.branch, entry.customType, entry.data, s.clock.nowMs);
+  pushUser(s.branch, "扩展代发", s.clock.nowMs);
+  pushError(s.branch, "Connection error.", s.clock.nowMs);
+  await settle(s.fake, s.ctx);
+  s.clock.advance(500_000);
+  assert.equal(resumeMessages(s.fake).length, 3);
+
+  // 用户自己发：重新从第 1 次算。
+  await s.fake.emit("input", { type: "input", text: "继续", source: "rpc" }, s.ctx);
+  pushUser(s.branch, "继续", s.clock.nowMs);
+  pushError(s.branch, "Connection error.", s.clock.nowMs);
+  await settle(s.fake, s.ctx);
+  s.clock.advance(30_000);
+  assert.equal(resumeMessages(s.fake).length, 4);
+  assert.equal(resumeMessages(s.fake)[3].message.details.attempt, 1);
+});
+
+test("R2 等待中的续跑重载后按剩余时间发出，只发一次", async () => {
+  const first = setup({ start: T0 });
+  await startSession(first.fake, first.ctx);
+  pushError(first.branch, "Connection error.", T0);
+  await settle(first.fake, first.ctx);
+  await first.fake.emit("session_shutdown", { type: "session_shutdown" }, first.ctx);
+
+  const second = setup({ piAgentRoot: first.root, start: T0 + 10_000, branch: first.branch });
+  await startSession(second.fake, second.ctx);
+  second.clock.advance(19_999);
+  assert.equal(second.fake.messages.length, 0);
+  second.clock.advance(1);
+  assert.equal(resumeMessages(second.fake).length, 1);
+  assert.equal(resumeMessages(second.fake)[0].message.details.errorMessage, "Connection error.");
+
+  // 发出后再重载，即使分支还没记下这条消息，状态文件里也不再有它。
+  const third = setup({ piAgentRoot: first.root, start: T0 + 40_000, branch: first.branch });
+  await startSession(third.fake, third.ctx);
+  third.clock.advance(500_000);
+  assert.equal(third.fake.messages.length, 0);
+});
+
+test("R2 过期不足 10 分钟的续跑补发；更久的丢弃并告警，不显示成已完成", async () => {
+  for (const [late, expected] of [[9 * 60_000, 1], [11 * 60_000, 0]]) {
+    const first = setup({ start: T0 });
+    await startSession(first.fake, first.ctx);
+    pushError(first.branch, "Connection error.", T0);
+    await settle(first.fake, first.ctx);
+    await first.fake.emit("session_shutdown", { type: "session_shutdown" }, first.ctx);
+    const second = setup({ piAgentRoot: first.root, start: T0 + 30_000 + late, branch: first.branch });
+    await startSession(second.fake, second.ctx);
+    second.clock.advance(500_000);
+    assert.equal(resumeMessages(second.fake).length, expected, String(late));
+    if (expected === 0) {
+      assert.match(openAlerts(first.root)[0].text, /已过期.*继续/);
+      assert.equal(readState(first.root).finalSettled, false);
+    }
+  }
+});
+
+test("R2 重载前被取消、或用户之后说过话的续跑不恢复", async () => {
+  const cancelled = setup({ start: T0 });
+  await startSession(cancelled.fake, cancelled.ctx);
+  pushError(cancelled.branch, "Connection error.", T0);
+  await settle(cancelled.fake, cancelled.ctx);
+  await cancelled.fake.commands.get("xh-resume").handler("cancel", cancelled.ctx);
+
+  const spoken = setup({ start: T0 });
+  await startSession(spoken.fake, spoken.ctx);
+  pushError(spoken.branch, "Connection error.", T0);
+  await settle(spoken.fake, spoken.ctx);
+  pushUser(spoken.branch, "先别跑了", T0 + 1000);
+
+  for (const before of [cancelled, spoken]) {
+    const after = setup({ piAgentRoot: before.root, start: T0 + 5000, branch: before.branch });
+    await startSession(after.fake, after.ctx);
+    after.clock.advance(500_000);
+    assert.equal(after.fake.messages.length, 0);
+  }
+});
+
+test("R3 /xh-resume cancel 如实说明续跑和排队提醒", async () => {
+  const run = async (withResume: boolean, withEvent: boolean) => {
+    const s = setup();
+    await startSession(s.fake, s.ctx);
+    if (withResume) {
+      pushError(s.branch, "Connection error.", s.clock.nowMs);
+      await settle(s.fake, s.ctx);
+    }
+    if (withEvent) {
+      await startBgRun(s.fake, s.ctx, { callId: "c-a", taskId: "t-a", name: "任务A" });
+      s.idle.value = false;
+      s.fake.emitTerminal(terminalPayload("t-a", "completed", "任务A"));
+      s.idle.value = true;
+    }
+    await s.fake.commands.get("xh-resume").handler("cancel", s.ctx);
+    return { text: s.ui.notifications.at(-1)!.message, wakes: wakeMessages(s.fake).length };
+  };
+  assert.deepEqual(await run(false, false), { text: "自动续跑: 当前没有等待中的续跑", wakes: 0 });
+  assert.deepEqual(await run(true, false), { text: "自动续跑: 已取消本次等待（开关仍开启）", wakes: 0 });
+  assert.deepEqual(await run(false, true), { text: "自动续跑: 当前没有等待中的续跑；排队中的后台提醒已发给模型", wakes: 1 });
+  assert.deepEqual(await run(true, true), { text: "自动续跑: 已取消本次等待（开关仍开启）；排队中的后台提醒已发给模型", wakes: 1 });
+});
+
+test("R5 续跑次数用完记告警，会话不算完成；用户发消息或回复成功后解除", async () => {
+  for (const clear of ["input", "success"]) {
+    const s = setup();
+    await startSession(s.fake, s.ctx);
+    await exhaustResumes(s);
+    assert.equal(openAlerts(s.root).length, 1);
+    assert.equal(openAlerts(s.root)[0].kind, "resume_stopped");
+    assert.match(openAlerts(s.root)[0].text, /3 次仍失败/);
+    assert.equal(readState(s.root).finalSettled, false);
+
+    // 重开会话后告警和“未完成”都还在。
+    const again = setup({ piAgentRoot: s.root, start: s.clock.nowMs, branch: s.branch });
+    await startSession(again.fake, again.ctx);
+    assert.equal(readState(s.root).finalSettled, false);
+
+    if (clear === "input") {
+      await again.fake.emit("input", { type: "input", text: "继续", source: "rpc" }, again.ctx);
+      assert.equal(openAlerts(s.root).length, 0, "发消息即解除");
+      pushUser(again.branch, "继续", again.clock.nowMs);
+      pushAssistant(again.branch, {}, again.clock.nowMs);
+    }
+    else {
+      await again.fake.emit("message_end", { type: "message_end", message: { role: "assistant", stopReason: "stop" } }, again.ctx);
+      assert.equal(openAlerts(s.root).length, 0, "回复成功即解除");
+      pushAssistant(again.branch, {}, again.clock.nowMs);
+    }
+    await settle(again.fake, again.ctx);
+    assert.equal(openAlerts(s.root).length, 0, clear);
+    assert.equal(readState(s.root).finalSettled, true, clear);
+  }
+});
+
+test("A1 卡住事件重启后保留真实分钟数", async () => {
+  const first = setup({ start: T0, env: { XH_BG_STALL_MINUTES: "7" } });
+  await startSession(first.fake, first.ctx);
+  await emitRunningToolResult(first.fake, first.ctx, { taskId: "t-s", name: "慢任务" });
+  first.idle.value = false;
+  first.clock.advance(7 * 60_000);
   await flushAsync();
-  assert.equal(fake.messages.length, 0);
+  assert.equal(readState(first.root).pending[0].status, "stalled:7");
+  const second = setup({ piAgentRoot: first.root, start: first.clock.nowMs });
+  await startSession(second.fake, second.ctx);
+  second.clock.advance(30_000);
+  await flushAsync();
+  assert.match(wakeMessages(second.fake)[0].message.content, /no output for 7m/);
+});
+
+test("A2 清理时保留仍在运行的进程写的状态文件，删掉已退出进程的旧文件", async () => {
+  const root = newRoot();
+  const old = T0 - 31 * 24 * 3_600_000;
+  writeStateFile(root, { sessionId: "live", ownerPid: process.pid, updatedAt: old }, "live");
+  writeStateFile(root, { sessionId: "gone", ownerPid: 2_147_000_001, updatedAt: old }, "gone");
+  const s = setup({ piAgentRoot: root, start: T0 });
+  await startSession(s.fake, s.ctx);
+  assert.equal(stateOrNull(root, "live") !== null, true);
+  assert.equal(stateOrNull(root, "gone"), null);
+});
+
+test("A3 发了消息却没有跑起来：之后的自动唤醒不被一直挡住", async () => {
+  const s = setup();
+  await startSession(s.fake, s.ctx);
+  await startBgRun(s.fake, s.ctx, { callId: "c-a", taskId: "t-a", name: "任务A" });
+  await s.fake.emit("input", { type: "input", text: "没有密钥", source: "rpc" }, s.ctx);
+  s.fake.emitTerminal(terminalPayload("t-a", "completed", "任务A"));
+  assert.equal(wakeMessages(s.fake).length, 0, "刚发消息时先让用户那一轮开始");
+  s.clock.advance(60_000);
+  assert.equal(wakeMessages(s.fake).length, 1);
+});
+
+test("A3 那一轮正在启动或已经在跑时，自动唤醒仍然等着", async () => {
+  for (const started of ["before_agent_start", "busy"]) {
+    const s = setup();
+    await startSession(s.fake, s.ctx);
+    await startBgRun(s.fake, s.ctx, { callId: "c-a", taskId: "t-a", name: "任务A" });
+    await s.fake.emit("input", { type: "input", text: "你好", source: "rpc" }, s.ctx);
+    if (started === "busy") s.idle.value = false;
+    else await s.fake.emit("before_agent_start", { type: "before_agent_start", messageType: "user" }, s.ctx);
+    s.fake.emitTerminal(terminalPayload("t-a", "completed", "任务A"));
+    s.clock.advance(300_000);
+    assert.equal(wakeMessages(s.fake).length, 0, started);
+  }
 });
