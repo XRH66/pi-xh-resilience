@@ -4,7 +4,7 @@
 >
 > Auto-resume after network errors, background-task stall watchdog and coalesced task wake-ups for Pi.
 
-本扩展来自 X Harness 桌面应用（基于 Pi 的 Windows 桌面端）。下面列的功能单独安装也能用；X Harness 会额外读取它写的状态文件，在界面上显示。
+本扩展来自 Oxherd 桌面应用（基于 Pi 的 Windows 桌面端）。下面列的功能单独安装也能用；Oxherd 会额外读取它写的状态文件，在界面上显示。
 
 ## 功能
 
