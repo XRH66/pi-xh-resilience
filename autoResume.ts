@@ -1,14 +1,22 @@
 // starter-slice1/extensions/xh-resilience/autoResume.ts
-// Automatic resume after a network-class model error. Runs once Pi has fully settled (agent_settled, never
-// agent_end), waits 30 / 60 / 120 s for attempts 1 / 2 / 3, and keeps the wait in the arbiter state file so a
-// reload or restart does not lose it.
+// Automatic resume after a model error that passes: network, rate limit, overload (modelErrors.ts). Runs once Pi has
+// fully settled (agent_settled, never agent_end), waits as long as the provider asked or 30 / 60 / 120 s, and keeps
+// the wait in the arbiter state file so a reload or restart does not lose it. When waiting does not help (quota used
+// up, attempts used up) it goes on with the user's backup model, or stops.
 
 import type { Arbiter } from "./arbiter.ts";
 import { RESUME_CUSTOM_TYPE, type ResumeWait } from "./arbiterEvents.ts";
 import { createTimerSlot, type HostRuntime } from "./hostRuntime.ts";
-import { assistantErrorText, countResumeAttempts, errorTimestamp, findLastAssistant, isNetworkModelErrorText } from "./resumeRules.ts";
+import { classifyModelError, resumeDelayMs, type ModelErrorKind } from "./modelErrors.ts";
+import { assistantErrorText, countResumeAttempts, errorTimestamp, findLastAssistant, messageModel } from "./resumeRules.ts";
 
-const RESUME_DELAYS_MS = [30_000, 60_000, 120_000];
+const REASONS: Readonly<Record<ModelErrorKind, string>> = {
+  network: "网络中断",
+  rate_limit: "模型限流",
+  overloaded: "模型繁忙",
+  quota: "额度用完",
+  other: "模型出错",
+};
 // A restored resume that was due longer ago than this is not sent on its own any more.
 const RESUME_STALE_MS = 10 * 60_000;
 
@@ -24,18 +32,27 @@ export interface AutoResume {
   resetAttempts(): void;
   /** The model answered: the network is back. */
   onSuccess(): void;
-  onSettled(branch: any[], aborted: boolean): void;
+  onSettled(branch: any[], aborted: boolean): Promise<void>;
   onRestored(branch: any[], enabled: boolean): void;
   /** Pick up the resume left over from before a reload / restart. */
   restoreWait(wait: ResumeWait, branch: any[]): void;
 }
 
-export function createAutoResume(runtime: HostRuntime, arbiter: Arbiter): AutoResume {
+export interface AutoResumeOptions {
+  /** Leaves the model that failed; returns the one to go on with, or "" when there is none. */
+  switchModel(failed: string): Promise<string>;
+  notify(message: string): void;
+}
+
+export function createAutoResume(runtime: HostRuntime, arbiter: Arbiter, options: AutoResumeOptions): AutoResume {
   const timer = createTimerSlot(runtime);
   let enabled = true;
   let attempts = 0;
+  /** Goes up when a new run, a user message or a cancel makes an unfinished model switch pointless. */
+  let round = 0;
 
-  function schedule(wait: ResumeWait, errorMessage: string): void {
+  /** `switchedTo` is set when the resume runs on another model than the one that failed. */
+  function schedule(wait: ResumeWait, errorMessage: string, switchedTo = ""): void {
     const { attempt, max, delayMs, erroredAt } = wait;
     const started = timer.start(() => {
       if (runtime.isClosing() || !enabled) return;
@@ -48,8 +65,11 @@ export function createAutoResume(runtime: HostRuntime, arbiter: Arbiter): AutoRe
         delayMs,
         erroredAt,
         errorMessage,
-        content: "网络中断后自动续跑（第 " + attempt + "/" + max + " 次）。请从中断处继续，不要重复已完成的步骤。",
-        details: { attempt, max, delayMs, erroredAt, errorMessage },
+        content:
+          (switchedTo === ""
+            ? `${REASONS[classifyModelError(errorMessage, erroredAt).kind]}后自动续跑（第 ${attempt}/${max} 次）。`
+            : `原来的模型暂时不能用，已换用 ${switchedTo} 自动续跑。`) + "请从中断处继续，不要重复已完成的步骤。",
+        details: { attempt, max, delayMs, erroredAt, errorMessage, ...(switchedTo === "" ? {} : { switchedTo }) },
       });
       arbiter.setResumePending(false);
       arbiter.pump(runtime.context(), runtime.branch());
@@ -65,8 +85,12 @@ export function createAutoResume(runtime: HostRuntime, arbiter: Arbiter): AutoRe
     },
     attempts: () => attempts,
     isWaiting: timer.isWaiting,
-    cancelTimer: timer.cancel,
+    cancelTimer() {
+      round += 1;
+      timer.cancel();
+    },
     cancelWait() {
+      round += 1;
       timer.cancel();
       arbiter.setResumePending(false);
     },
@@ -80,24 +104,34 @@ export function createAutoResume(runtime: HostRuntime, arbiter: Arbiter): AutoRe
       timer.cancel();
       arbiter.setResumePending(false);
     },
-    onSettled(branch, aborted) {
+    async onSettled(branch, aborted) {
+      const mine = ++round;
       timer.cancel();
       arbiter.setResumePending(false);
       // A user abort schedules nothing: queued events wait until the next user message.
       if (aborted) return;
       attempts = countResumeAttempts(branch);
-      const last = enabled && !runtime.isClosing() ? findLastAssistant(branch) : null;
+      const max = runtime.settings().resumeAttempts;
+      const last = enabled && max > 0 && !runtime.isClosing() ? findLastAssistant(branch) : null;
       if (last?.message?.stopReason !== "error") return;
       const errorMessage = assistantErrorText(last.message);
-      if (!isNetworkModelErrorText(errorMessage)) return;
-      const max = runtime.settings().resumeAttempts;
-      if (attempts < max) {
-        const attempt = attempts + 1;
-        const delayMs = RESUME_DELAYS_MS[attempt - 1] ?? RESUME_DELAYS_MS[RESUME_DELAYS_MS.length - 1];
-        const erroredAt = errorTimestamp(last.entry, last.message, runtime.nowMs());
+      const erroredAt = errorTimestamp(last.entry, last.message, runtime.nowMs());
+      const { kind } = classifyModelError(errorMessage, erroredAt);
+      if (kind === "other") return;
+      const attempt = attempts + 1;
+      const delayMs = resumeDelayMs(errorMessage, attempt, erroredAt);
+      if (attempt <= max && delayMs !== null) {
         schedule({ attempt, max, delayMs, erroredAt, dueAt: runtime.nowMs() + delayMs }, errorMessage);
-      } else if (max > 0) {
-        arbiter.addResumeStoppedAlert("网络中断，自动续跑 " + attempts + " 次仍失败，已停下。请检查网络后点“继续”。");
+        return;
+      }
+      const switchedTo = await options.switchModel(messageModel(last.message));
+      if (mine !== round || runtime.isClosing()) return;
+      if (switchedTo !== "") {
+        options.notify(`${REASONS[kind]}，已换用 ${switchedTo} 继续。`);
+        schedule({ attempt: Math.min(attempt, max), max, delayMs: 0, erroredAt, dueAt: runtime.nowMs() }, errorMessage, switchedTo);
+      } else if (attempt > max) {
+        const advice = kind === "network" ? "请检查网络后点“继续”。" : "请过一会儿点“继续”。";
+        arbiter.addResumeStoppedAlert(`${REASONS[kind]}，自动续跑 ${attempts} 次仍失败，已停下。${advice}`);
       }
     },
     onRestored(branch, nextEnabled) {

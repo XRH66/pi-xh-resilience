@@ -1,44 +1,11 @@
 // starter-slice1/extensions/xh-resilience/resumeRules.ts
-// Rules for the automatic resume, as pure functions: which model errors count as network errors, how many
-// resumes a branch already used, and what the last assistant message says.
+// Rules for the automatic resume, as pure functions: how many resumes a branch already used, and what the last
+// assistant message says. Which errors are worth a resume is in modelErrors.ts.
 
 import { RESUME_CUSTOM_TYPE } from "./arbiterEvents.ts";
 
 // Written before a user message that another extension sent, so that message does not reset the resume count.
 export const INJECTED_INPUT_ENTRY_TYPE = "xh_resume_injected_input";
-
-// Kept in sync with web-ui/src/harness/displayParsers.ts (no cross-directory import).
-const HTTP_STATUS_PATTERNS: RegExp[] = [
-  /\b(?:status(?:\s*code)?|http(?:\/\d(?:\.\d)?)?|error\s*code|code)\s*[:=]?\s*([45]\d\d)\b/i,
-  /\b([45]\d\d)\s+(?:bad request|unauthorized|forbidden|not found|method not allowed|request timeout|conflict|payload too large|unsupported media type|unprocessable|too many requests|internal server error|bad gateway|service unavailable|gateway timeout)\b/i,
-  /^\s*(?:error\s*[:\-]?\s*)?([45]\d\d)\b/,
-];
-
-export function modelErrorHttpStatus(text: string): number | undefined {
-  for (const pattern of HTTP_STATUS_PATTERNS) {
-    const match = pattern.exec(text);
-    if (match === null) continue;
-    const status = Number(match[1]);
-    if (Number.isFinite(status)) return status;
-  }
-  return undefined;
-}
-
-const NON_NETWORK_ERROR_PATTERN = /authentication|unauthori[sz]ed|invalid[ _-]?api[ _-]?key|api key[^\n]*(?:invalid|missing|required)|permission denied|insufficient[_ ]permission|forbidden|not configured|no auth(?:entication)?|login required|bad request|invalid[_ ]request(?:[_ ]error)?|context[_ ]length|maximum context|model[^\n]*not found|unknown model|unsupported model|insufficient[_ ]quota|quota exceeded|credit balance|billing/i;
-
-const NETWORK_ERROR_PATTERN = /connection (?:error|reset|refused|closed|aborted|terminated|failed|timed out)|connectionerror|econnreset|econnrefused|etimedout|enotfound|eai_again|epipe|ehostunreach|enetunreach|socket hang up|fetch failed|network (?:error|is unreachable|unreachable|timeout)|net::err_|und_err_|other side closed|premature close|stream (?:closed|ended)|getaddrinfo|dns|tls|ssl|certificate|timed out|timeout|offline|disconnected/i;
-
-export function isNetworkModelErrorText(text: string): boolean {
-  const raw = text.trim();
-  if (raw === "") return false;
-  const status = modelErrorHttpStatus(raw);
-  if (status !== undefined) {
-    if (status === 408 || status === 429 || (status >= 500 && status <= 599)) return true;
-    if (status >= 400 && status <= 499) return false;
-  }
-  if (NON_NETWORK_ERROR_PATTERN.test(raw)) return false;
-  return NETWORK_ERROR_PATTERN.test(raw);
-}
 
 export function isSuccessfulAssistant(message: any): boolean {
   if (!message || message.role !== "assistant") return false;
@@ -105,4 +72,9 @@ export function errorTimestamp(entry: any, message: any, fallback: number): numb
     return entry.timestamp;
   }
   return fallback;
+}
+
+/** "provider/model" of the model that wrote this message, or "" when it does not say. */
+export function messageModel(message: any): string {
+  return typeof message?.provider === "string" && typeof message.model === "string" ? `${message.provider}/${message.model}` : "";
 }

@@ -28,7 +28,7 @@ export interface ArbiterAlert {
   resolved: boolean;
 }
 
-/** One queued wake event persisted in the state file (Batch 8: additive field, existing fields unchanged). */
+/** One queued wake event persisted in the state file. */
 export interface PersistedPendingItem {
   kind: "terminal" | "stall" | "resume";
   taskId: string | null;
@@ -41,7 +41,10 @@ export interface ArbiterStateFile {
   sessionId: string;
   queueLength: number;
   paused: PausedReason;
+  /** Automatic turns in a row without progress. */
   autoTurns: number;
+  /** All automatic turns since the last user message. */
+  autoTurnsTotal: number;
   maxAutoTurns: number;
   runningBgTasks: number;
   finalSettled: boolean;

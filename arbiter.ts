@@ -1,6 +1,6 @@
 // starter-slice1/extensions/xh-resilience/arbiter.ts
 // Per-session wake arbiter: every automatic event (background-task terminal,
-// watchdog stall, network resume) enters one queue. The arbiter decides at turn boundaries whether
+// watchdog stall, resume after a model error) enters one queue. The arbiter decides at turn boundaries whether
 // to send, what to merge, and keeps <piAgentRoot>/xh-arbiter/<sessionId>.json up to date.
 // No imports from other extensions; all Pi access goes through injected deps.
 
@@ -30,11 +30,14 @@ import {
   type PersistedPendingItem,
 } from "./arbiterStateFile.ts";
 import { isPlainRecord as isRecord } from "./extensionSettings.ts";
+import { madeProgressSinceWake } from "./progress.ts";
 import { hasPendingAskUser, isGateRejecting } from "./sessionHold.ts";
 
 export const ALERT_RETENTION_MS = 60 * 60 * 1000;
 /** How long a user input may hold automatic sends while no run has started yet (input hooks, auth check). */
 export const INPUT_HOLD_MS = 60_000;
+/** Turns with progress start the count again, but in total no more than this many times the limit. */
+export const TOTAL_TURNS_FACTOR = 10;
 
 type TimerHandle = any;
 
@@ -154,7 +157,9 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
   // 已注入的摘要：绑定到某条用户消息，之后每次 context 都贴回同一条，保证同一轮多次请求与后续轮次的前缀一致（缓存不断）、模型始终看得到（主控验收修正）。
   const summaryAnchors: Array<{ timestamp: number | null; text: string; summary: string }> = [];
   const MAX_SUMMARY_ANCHORS = 20;
+  /** Automatic turns in a row without progress, and all of them, since the last user message. */
   let autoTurns = 0;
+  let autoTurnsTotal = 0;
   let limits = { maxAutoTurns: 6 };
   let lastSettledAt = 0;
   let alerts: ArbiterAlert[] = [];
@@ -218,6 +223,7 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
       queueLength: queue.length,
       paused,
       autoTurns,
+      autoTurnsTotal,
       maxAutoTurns: limits.maxAutoTurns,
       runningBgTasks,
       finalSettled: computeFinalSettled(runningBgTasks),
@@ -350,28 +356,29 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
     return id;
   }
 
+  function budgetAlertText(): string {
+    return autoTurns >= limits.maxAutoTurns
+      ? `自动唤醒连续 ${autoTurns} 轮没有进展，已暂停，等你处理`
+      : `自动唤醒已累计 ${autoTurnsTotal} 轮，已暂停，等你处理`;
+  }
+
   function ensureBudgetAlert(): void {
     const existing = alerts.find((alert) => alert.kind === "budget_paused" && !alert.resolved);
     if (existing) return;
-    const max = limits.maxAutoTurns;
     alerts.push({
       id: newAlertId("budget_paused"),
       kind: "budget_paused",
       taskId: null,
       taskName: null,
-      text: `自动唤醒已连续 ${max} 轮，已暂停自动唤醒，等你处理`,
+      text: budgetAlertText(),
       createdAt: nowMs(),
       resolved: false,
     });
   }
 
-  function recordAutoTurnSent(branch: unknown[]): void {
+  function recordAutoTurnSent(): void {
     autoTurns += 1;
-    if (autoTurns >= limits.maxAutoTurns) {
-      budgetPaused = true;
-      ensureBudgetAlert();
-      updatePaused(branch);
-    }
+    autoTurnsTotal += 1;
   }
 
   function clearInputHold(): void {
@@ -438,7 +445,7 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
     if (changed) queue = kept;
   }
 
-  function dispatch(branch: unknown[]): void {
+  function dispatch(): void {
     const events = queue.slice();
     const resumeEvt = events.find((event): event is ResumeEvent => event.kind === "resume");
     const others = events.filter((event) => event.kind !== "resume");
@@ -457,7 +464,7 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
       } catch {
         // A failing send must not take down the arbiter; the attempt was still counted.
       }
-      recordAutoTurnSent(branch);
+      recordAutoTurnSent();
       autoTurnSent = true;
       persist();
       return;
@@ -474,7 +481,7 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
         // Retry once; the ids below are marked either way so a persistent failure cannot loop forever.
       }
     }
-    recordAutoTurnSent(branch);
+    recordAutoTurnSent();
     autoTurnSent = true;
     persist();
   }
@@ -506,6 +513,7 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
       if (ctx !== undefined && ctx !== null) setContext(ctx);
       pendingUserTurn = true;
       autoTurns = 0;
+      autoTurnsTotal = 0;
       budgetPaused = false;
       abortedHold = false;
       resumePending = false;
@@ -550,6 +558,7 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
       autoTurnSent = false;
       pendingUserTurn = false;
       if (event?.aborted === true) abortedHold = true;
+      if (autoTurns > 0 && madeProgressSinceWake(Array.isArray(branch) ? branch : [])) autoTurns = 0;
       restoredAskHold = false;
       restoredGateHold = false;
       updatePaused(Array.isArray(branch) ? branch : []);
@@ -677,14 +686,14 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
         persist();
         return false;
       }
-      if (autoTurns >= limits.maxAutoTurns) {
+      if (autoTurns >= limits.maxAutoTurns || autoTurnsTotal >= limits.maxAutoTurns * TOTAL_TURNS_FACTOR) {
         budgetPaused = true;
         ensureBudgetAlert();
         updatePaused(branch);
         persist();
         return false;
       }
-      dispatch(branch);
+      dispatch();
       return true;
     },
     hasWoken(taskId: string): boolean {
@@ -795,6 +804,7 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
       restoredAskHold = false;
       restoredGateHold = false;
       autoTurns = 0;
+      autoTurnsTotal = 0;
       budgetPaused = false;
       alerts = [];
       resolvedAt.clear();
@@ -808,6 +818,8 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
         if (typeof raw.autoTurns === "number" && Number.isFinite(raw.autoTurns) && raw.autoTurns >= 0) {
           autoTurns = Math.floor(raw.autoTurns);
         }
+        // Files written before this field existed only have the first count.
+        autoTurnsTotal = Number.isFinite(raw.autoTurnsTotal) ? Math.max(autoTurns, Math.floor(raw.autoTurnsTotal)) : autoTurns;
         if (Array.isArray(raw.alerts)) {
           for (const item of raw.alerts) {
             if (!isRecord(item)) continue;
@@ -821,7 +833,7 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
             const taskName = typeof item.taskName === "string" && item.taskName !== "" ? item.taskName : null;
             const fallbackText =
               kind === "budget_paused"
-                ? "自动唤醒已连续 " + limits.maxAutoTurns + " 轮，已暂停自动唤醒，等你处理"
+                ? budgetAlertText()
                 : stuckAlertText(taskName ?? taskId ?? "", taskId ?? "");
             const text = typeof item.text === "string" && item.text !== "" ? item.text : fallbackText;
             const createdAt =
@@ -832,7 +844,6 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
         if (raw.paused === "budget") budgetPaused = true;
         if (raw.paused === "ask") restoredAskHold = true;
         if (raw.paused === "gate") restoredGateHold = true;
-        if (autoTurns >= limits.maxAutoTurns) budgetPaused = true;
         if (alerts.some((alert) => alert.kind === "budget_paused" && !alert.resolved)) budgetPaused = true;
         const saved = raw.resumeWait;
         if (

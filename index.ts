@@ -1,10 +1,11 @@
 // starter-slice1/extensions/xh-resilience/index.ts
 // Resilience extension for Pi 1.10+ (Win11 x64). This file only wires Pi's events to the parts:
-//   autoResume.ts       resume after a network-class model error (rules in resumeRules.ts)
+//   autoResume.ts       resume after a model error (which kind: modelErrors.ts; rules: resumeRules.ts)
+//   modelSwitch.ts      go on with the backup model when waiting does not help
 //   backgroundTasks.ts  one merged wake for bg_run tasks that ended (payload reading in bgTaskInfo.ts)
 //   watchdog.ts         report tasks that stay silent for too long (process check in processTree.ts)
 //   wakeQueue.ts        when the queued events are handed to the model
-//   arbiter.ts          the one queue for all automatic messages, its limits, alerts and state file
+//   arbiter.ts          the one queue for all automatic messages, its limits (progress.ts), alerts and state file
 //   branchScan.ts       what the session history says after a start or reload
 // Environment: XH_BG_COALESCE=off disables the takeover; see xhConfig.ts for the settings.
 
@@ -17,13 +18,14 @@ import { cleanupOldArbiterFiles, isValidSessionId } from "./arbiterStateFile.ts"
 import { createAutoResume } from "./autoResume.ts";
 import { createBackgroundTasks, resolveCoalesceEnabled } from "./backgroundTasks.ts";
 import { scanBranch, TOGGLE_ENTRY_TYPE } from "./branchScan.ts";
-import { createSettingsStore, errorMessage } from "./extensionSettings.ts";
+import { createSettingsStore, errorMessage, modelOptionsFromRegistry } from "./extensionSettings.ts";
 import type { HostRuntime, TimerHandle } from "./hostRuntime.ts";
+import { leaveFailedModel } from "./modelSwitch.ts";
 import { defaultIsProcessAlive, defaultQueryProcessTree, type ProcessQuery } from "./processTree.ts";
 import { INJECTED_INPUT_ENTRY_TYPE, isSuccessfulAssistant } from "./resumeRules.ts";
 import { createWakeQueue } from "./wakeQueue.ts";
 import { createExpectQuietTool, createWatchdog, defaultStatFile } from "./watchdog.ts";
-import { RESILIENCE_SETTINGS, type ResilienceValues } from "./xhConfig.ts";
+import { NO_BACKUP_OPTION, resilienceSettings, type ResilienceValues } from "./xhConfig.ts";
 
 const TERMINAL_CHANNEL = "pi-background-tasks:terminal:v1";
 
@@ -83,8 +85,9 @@ export function createXhResilience(pi: ExtensionAPI, deps: ResilienceDeps = {}):
   let shuttingDown = false;
   let hostRunActive = false;
   let activeCtx: ExtensionContext | undefined;
+  let modelRegistry: unknown;
 
-  const settings = createSettingsStore<ResilienceValues>(RESILIENCE_SETTINGS, {
+  const settings = createSettingsStore<ResilienceValues>(() => resilienceSettings(modelOptionsFromRegistry(modelRegistry, NO_BACKUP_OPTION)), {
     // Hosts without registerTool (old or minimal test hosts) keep everything in memory, so ~/.pi is never touched.
     piAgentRoot: deps.piAgentRoot !== undefined || typeof (pi as any)?.registerTool === "function" ? piAgentRoot : null,
     env,
@@ -129,7 +132,17 @@ export function createXhResilience(pi: ExtensionAPI, deps: ResilienceDeps = {}):
   });
   const wake = createWakeQueue(runtime, arbiter);
   const watchdog = createWatchdog(runtime, arbiter, wake);
-  const resume = createAutoResume(runtime, arbiter);
+  const resume = createAutoResume(runtime, arbiter, {
+    async switchModel(failed) {
+      try {
+        return await leaveFailedModel(pi, activeCtx, failed, settings.values.backupModel);
+      } catch (err) {
+        log("[xh-resilience] 换用备用模型失败：" + errorMessage(err));
+        return "";
+      }
+    },
+    notify: (message) => notify(activeCtx, message),
+  });
   const coalesceEnabled = resolveCoalesceEnabled(env);
   const tasks = createBackgroundTasks(runtime, arbiter, wake, watchdog, activeBgTasks, { enabled: coalesceEnabled });
   arbiter.setLimits({ maxAutoTurns: settings.values.maxAutoTurns });
@@ -178,6 +191,7 @@ export function createXhResilience(pi: ExtensionAPI, deps: ResilienceDeps = {}):
   function restore(ctx: ExtensionContext | undefined): void {
     shuttingDown = false;
     activeCtx = ctx ?? activeCtx;
+    modelRegistry = ctx?.modelRegistry ?? modelRegistry;
     clearTracking();
     reloadSettings(true);
 
@@ -261,7 +275,7 @@ export function createXhResilience(pi: ExtensionAPI, deps: ResilienceDeps = {}):
     wake.cancelRestoreCheck();
     reloadSettings();
     const branch = branchOf(ctx);
-    resume.onSettled(branch, (event as any)?.aborted === true);
+    await resume.onSettled(branch, (event as any)?.aborted === true);
     // After the resume / alert, so the state written here never reads as completed in between.
     arbiter.onSettled(event as any, ctx, branch);
     if (!shuttingDown) arbiter.pump(ctx, branch);
@@ -334,7 +348,7 @@ export function createXhResilience(pi: ExtensionAPI, deps: ResilienceDeps = {}):
     notify(ctx, "自动续跑: " + (value ? "已开启" : "已关闭"));
   }
 
-  /** Drop only the pending wait; the toggle stays as it is for later network failures. */
+  /** Drop only the pending wait; the toggle stays as it is for later failures. */
   function cancelPendingResume(ctx: ExtensionContext): void {
     const queued = arbiter.dropQueuedResume();
     const hadResume = resume.isWaiting() || queued;
@@ -359,7 +373,7 @@ export function createXhResilience(pi: ExtensionAPI, deps: ResilienceDeps = {}):
         updateStatus(ctx);
         notify(
           ctx,
-          "自动续跑: " + (resume.isEnabled() ? "开启" : "关闭") + "（本次网络中断已续跑 " + resume.attempts() + "/" + settings.values.resumeAttempts + " 次；卡住检测正在监视 " + watchdog.count() + " 个任务）",
+          "自动续跑: " + (resume.isEnabled() ? "开启" : "关闭") + "（本次出错已续跑 " + resume.attempts() + "/" + settings.values.resumeAttempts + " 次；卡住检测正在监视 " + watchdog.count() + " 个任务）",
         );
       } else if (["on", "enable", "true", "1"].includes(arg)) setResumeEnabled(ctx, true);
       else if (["off", "disable", "false", "0"].includes(arg)) setResumeEnabled(ctx, false);

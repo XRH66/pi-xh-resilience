@@ -5,7 +5,7 @@
 import { firstString, normalizeTerminalStatus, type TaskTerminalStatus } from "./arbiterEvents.ts";
 import { isPlainRecord as isRecord } from "./extensionSettings.ts";
 
-// Exact guidance lines from pi-background-tasks 2.6.10 src/core/common.ts deriveCompletionDeliveryGuidance().
+// Exact guidance lines from pi-background-tasks 2.8.0 src/core/common.ts deriveCompletionDeliveryGuidance().
 const GUIDANCE_WAKE_DISABLED_LINE =
   "Automatic follow-up turn: disabled. The terminal notification will be delivered, but it will not start an agent turn.";
 const GUIDANCE_WAKE_DISABLED_ACTION =
