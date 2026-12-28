@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/processTree.ts
+// extensions/xh-resilience/processTree.ts
 // Process checks for the stall watchdog and for tasks restored after a restart. The tree is sampled from Windows
 // Win32_Process through PowerShell; tests always inject their own sampler and never launch PowerShell.
 

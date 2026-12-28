@@ -1,6 +1,6 @@
 {
   "name": "pi-xh-resilience",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Auto-resume after network errors, background-task stall watchdog and coalesced task wake-ups for Pi.",
   "license": "MIT",
   "type": "module",

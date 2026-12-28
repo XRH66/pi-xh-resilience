@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/resumeRules.ts
+// extensions/xh-resilience/resumeRules.ts
 // Rules for the automatic resume, as pure functions: how many resumes a branch already used, and what the last
 // assistant message says. Which errors are worth a resume is in modelErrors.ts.
 

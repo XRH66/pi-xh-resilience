@@ -413,7 +413,7 @@ test("连续 6 轮自动唤醒后暂停并告警；用户发消息就清零并�
   assert.equal(state.alerts[0].kind, "budget_paused");
   assert.equal(state.alerts[0].taskId, null);
   assert.equal(state.alerts[0].taskName, null);
-  assert.equal(state.alerts[0].text, "自动唤醒连续 6 轮没有进展，已暂停，等你处理");
+  assert.equal(state.alerts[0].text, "自动唤醒连续 6 轮无进展，已暂停，需要处理");
   assert.equal(state.alerts[0].resolved, false);
   await settle(fake, ctx);
   state = readState(root);

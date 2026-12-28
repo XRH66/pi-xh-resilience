@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/arbiterStateFile.ts
+// extensions/xh-resilience/arbiterStateFile.ts
 // Format of <piAgentRoot>/xh-arbiter/<sessionId>.json, reading back its queued events, and removing old files.
 // The desktop UI reads these files too (tools/gateway), so fields are only ever added.
 

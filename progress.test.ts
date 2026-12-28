@@ -1,5 +1,5 @@
 // 哪些自动轮次算有进展，以及上限怎么数。
-// Run: node --test starter-slice1/extensions/xh-resilience/progress.test.ts
+// Run: node --test extensions/xh-resilience/progress.test.ts
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -74,7 +74,7 @@ test("一直有进展就不受连续上限限制，但总数有上限", () => {
   assert.equal(round("completed"), false);
   assert.equal(sent(), most);
   assert.equal(state().paused, "budget");
-  assert.equal(state().alerts[0].text, `自动唤醒已累计 ${most} 轮，已暂停，等你处理`);
+  assert.equal(state().alerts[0].text, `自动唤醒已累计 ${most} 轮，已暂停，需要处理`);
 });
 
 test("没进展连着数；中间有一轮有进展就重新数", () => {
@@ -86,7 +86,7 @@ test("没进展连着数；中间有一轮有进展就重新数", () => {
   assert.equal(round("failed"), true);
   assert.equal(round("failed"), true);
   assert.equal(round("failed"), false);
-  assert.equal(state().alerts[0].text, "自动唤醒连续 2 轮没有进展，已暂停，等你处理");
+  assert.equal(state().alerts[0].text, "自动唤醒连续 2 轮无进展，已暂停，需要处理");
 });
 
 test("重启后接着数总数；旧的状态文件没有总数时按连续数算", () => {

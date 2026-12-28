@@ -17,6 +17,10 @@
 - 合并唤醒：同一时间窗里结束的多个后台任务只唤醒模型一次（`XH_BG_COALESCE=off` 关闭，`XH_BG_COALESCE_MS` 调窗口，上限 15 秒）。
 - 模型正在回复时到期的提醒先暂存，等它停下再核对，过期的不再报。
 
+## 在 Oxherd 里
+
+必带。不带它时，模型因断网、限流或服务繁忙出错停下后不会自动续跑；额度用完或续跑次数用尽时，也不会换用备用模型。
+
 ## 安装
 
 ```bash
@@ -38,14 +42,14 @@ pi install git:github.com/XRH66/pi-xh-resilience
 
 | 键 | 默认 | 取值 | 环境变量 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `coalesceSeconds` | `5` | 1–15 | `XH_BG_COALESCE_MS` | 后台完成通知合并（秒）。后台任务陆续结束时，先攒这么久再合并唤醒一次。环境变量 XH_BG_COALESCE_MS 按毫秒生效，XH_BG_COALESCE=off 可关闭合并。 |
-| `stallBaseMinutes` | `10` | 0–1440 | `XH_BG_STALL_MINUTES` | 默认静默阈值（分钟）。没有声明、也学不到任务节奏时，连续这么久没有新输出才算疑似卡住。0 表示关闭卡住检测。 |
-| `stallGapFactor` | `3` | 1–10 | `XH_BG_STALL_GAP_FACTOR` | 按任务节奏放宽的倍数。没声明静默时长的任务，阈值取“默认阈值”和“该任务目前最长的输出间隔 × 这个倍数”中较大的一个，最多 24 小时。 |
-| `stallProcessCheck` | `true` | `true` / `false` | `XH_BG_STALL_PROCESS_CHECK` | 进程仍在干活就不算卡住。静默达到阈值、准备提醒前，隔 30 秒两次检查任务进程树的 CPU 时间和读写字节；还在增长就重新计时，不上报。 |
-| `stallEscalate` | `true` | `true` / `false` | `XH_BG_STALL_ESCALATE` | 同一任务第二次静默只提醒、不唤醒。同一任务连续第二段静默不再叫醒模型，改为给你一条“任务疑似卡住，建议停止”的通知；关闭后每段静默照旧唤醒模型。 |
-| `maxAutoTurns` | `6` | 1–50 | `XH_MAX_AUTO_TURNS` | 自动唤醒上限（轮）。中间没有用户消息时，自动开启的轮次连续这么多轮没有进展就暂停并提醒你；有进展会重新计数，总共最多 10 倍。你发任意消息后清零。 |
-| `resumeAttempts` | `3` | 0–10 | `XH_RESUME_ATTEMPTS` | 出错续跑次数。因断网、限流或模型服务繁忙停下后最多自动续跑几次，依次等待 30、60、120 秒，对方要求等更久时按对方的来。0 表示不续跑。 |
-| `backupModel` | 空 | `provider/model` | `XH_BACKUP_MODEL` | 额度用完换用的模型。额度用完或续跑次数用尽时，这个会话换用它继续。 |
+| `coalesceSeconds` | `5` | 1–15 | `XH_BG_COALESCE_MS` | 后台完成通知合并（秒）。后台任务陆续结束时，等待该时长后合并唤醒一次。环境变量 XH_BG_COALESCE_MS 以毫秒为单位，XH_BG_COALESCE=off 可关闭合并。 |
+| `stallBaseMinutes` | `10` | 0–1440 | `XH_BG_STALL_MINUTES` | 默认静默阈值（分钟）。未声明静默时长且无法判断任务节奏时，连续无新输出达到该时长即视为疑似卡住。0 表示关闭卡住检测。 |
+| `stallGapFactor` | `3` | 1–10 | `XH_BG_STALL_GAP_FACTOR` | 按任务节奏放宽的倍数。未声明静默时长的任务，阈值取“默认阈值”和“该任务当前最长输出间隔 × 该倍数”中的较大值，最多 24 小时。 |
+| `stallProcessCheck` | `true` | `true` / `false` | `XH_BG_STALL_PROCESS_CHECK` | 进程仍活动时不视为卡住。静默达到阈值后，间隔 30 秒两次检查任务进程树的 CPU 时间和读写字节，仍在增长则重新计时，不提醒。 |
+| `stallEscalate` | `true` | `true` / `false` | `XH_BG_STALL_ESCALATE` | 同一任务第二次静默时仅提醒，不唤醒。同一任务连续第二次静默时不再唤醒模型，改为通知“任务疑似卡住，建议停止”。关闭后每次静默均唤醒模型。 |
+| `maxAutoTurns` | `6` | 1–50 | `XH_MAX_AUTO_TURNS` | 自动唤醒上限（轮）。没有用户消息时，自动开启的轮次连续达到该值仍无进展则暂停并提醒。有进展时重新计数，累计最多为该值的 10 倍，发送任意消息后清零。 |
+| `resumeAttempts` | `3` | 0–10 | `XH_RESUME_ATTEMPTS` | 出错续跑次数。因网络中断、限流或模型服务繁忙停止后，自动续跑的最多次数。依次等待 30、60、120 秒，服务要求更长时间时以服务为准。0 表示不续跑。 |
+| `backupModel` | 空 | `provider/model` | `XH_BACKUP_MODEL` | 额度用完后的备用模型。额度用完或续跑次数用尽时，当前会话切换到该模型继续。 |
 
 设置文件里写了的优先于环境变量。本扩展把有效值与来源写到同目录的 `xh-resilience.schema.json`。
 

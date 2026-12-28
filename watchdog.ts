@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/watchdog.ts
+// extensions/xh-resilience/watchdog.ts
 // Stall watchdog for ordinary bg_run tasks: every 30 s, compare each task's output file with the last look. A task
 // silent for longer than its threshold is reported once per silence segment; new output starts a new segment.
 // The threshold is the declared quiet time, or the larger of the base minutes and the task's own output rhythm.

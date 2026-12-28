@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/branchScan.ts
+// extensions/xh-resilience/branchScan.ts
 // Reads the session history once after a start, reload or branch switch, and reports which background tasks still
 // run, which ended unread, and what was already sent. Pure: it changes nothing.
 

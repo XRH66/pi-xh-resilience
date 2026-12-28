@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/modelSwitch.ts
+// extensions/xh-resilience/modelSwitch.ts
 // Which model an automatic resume runs on when waiting does not help: the current one if the session already left the
 // model that failed, otherwise the backup model the user named. The session stays on the backup model afterwards.
 

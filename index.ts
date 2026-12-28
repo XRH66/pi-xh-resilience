@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/index.ts
+// extensions/xh-resilience/index.ts
 // Resilience extension for Pi 1.10+ (Win11 x64). This file only wires Pi's events to the parts:
 //   autoResume.ts       resume after a model error (which kind: modelErrors.ts; rules: resumeRules.ts)
 //   modelSwitch.ts      go on with the backup model when waiting does not help
@@ -361,12 +361,12 @@ export function createXhResilience(pi: ExtensionAPI, deps: ResilienceDeps = {}):
       ctx,
       "自动续跑: " +
         (hadResume ? "已取消本次等待（开关仍开启）" : "当前没有等待中的续跑") +
-        (sent ? "；排队中的后台提醒已发给模型" : left > 0 ? "；还有 " + left + " 条后台提醒在排队，暂时不能发送" : ""),
+        (sent ? "；排队中的后台提醒已发给模型" : left > 0 ? "；另有 " + left + " 条后台提醒排队中，暂时无法发送" : ""),
     );
   }
 
   pi.registerCommand("xh-resume", {
-    description: "自动续跑开关与状态：/xh-resume [on|off|cancel|status]（cancel 只取消这一次等待）",
+    description: "自动续跑开关与状态：/xh-resume [on|off|cancel|status]（cancel 仅取消本次等待）",
     handler: async (args, ctx) => {
       const arg = (args ?? "").trim().toLowerCase();
       if (arg === "" || arg === "status") {
@@ -378,7 +378,7 @@ export function createXhResilience(pi: ExtensionAPI, deps: ResilienceDeps = {}):
       } else if (["on", "enable", "true", "1"].includes(arg)) setResumeEnabled(ctx, true);
       else if (["off", "disable", "false", "0"].includes(arg)) setResumeEnabled(ctx, false);
       else if (arg === "cancel" || arg === "skip") cancelPendingResume(ctx);
-      else notify(ctx, "不支持的参数「" + arg + "」，可选：/xh-resume on | off | cancel | status", "warning");
+      else notify(ctx, "不支持的参数“" + arg + "”，可选：/xh-resume on | off | cancel | status", "warning");
     },
   });
 }

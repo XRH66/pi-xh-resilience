@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/backgroundTasks.ts
+// extensions/xh-resilience/backgroundTasks.ts
 // Tracks bg_run tasks and wakes the model once when they end. A bg_run call is taken over by setting
 // event.input.triggerOnCompletion = false in place; the call is matched to its task id through toolCallId, and the
 // end is queued in the arbiter, which merges tasks that finish together into one message.

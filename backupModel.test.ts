@@ -1,10 +1,9 @@
 // 出错后是等一会儿、换模型，还是停下。
-// Run: node --test starter-slice1/extensions/xh-resilience/backupModel.test.ts
+// Run: node --test extensions/xh-resilience/backupModel.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createXhResilience } from "./index.ts";
+import { pushAssistant, setup as setupKit } from "./testKit.ts";
 
-const START = 1_800_000_000_000;
 const MODELS: Record<string, { provider: string; id: string; contextWindow: number }> = {
   "p/main": { provider: "p", id: "main", contextWindow: 200_000 },
   "p/backup": { provider: "p", id: "backup", contextWindow: 100_000 },
@@ -12,78 +11,46 @@ const MODELS: Record<string, { provider: string; id: string; contextWindow: numb
 };
 
 async function setup(options: { backup?: string; attempts?: string; tokens?: number; hasKey?: boolean } = {}) {
-  const handlers = new Map<string, any[]>();
-  const branch: any[] = [];
-  const sent: any[] = [];
-  const notices: string[] = [];
-  const timers: Array<{ at: number; fn: () => void }> = [];
-  let now = START;
-  const ctx: any = {
-    model: MODELS["p/main"],
-    modelRegistry: { find: (provider: string, id: string) => MODELS[provider + "/" + id], getAvailable: () => Object.values(MODELS) },
-    getContextUsage: () => ({ tokens: options.tokens ?? 1_000 }),
-    isIdle: () => true,
-    ui: { notify: (text: string) => notices.push(text), setStatus: () => {} },
-    sessionManager: { getBranch: () => branch, getSessionId: () => null },
-  };
   let whenSwitching = () => {};
-  const pi: any = {
-    on: (name: string, handler: any) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
-    events: { on: () => () => {} },
-    registerCommand: () => {},
-    appendEntry: () => {},
-    sendMessage: (message: any) => {
-      sent.push(message);
-      branch.push({ type: "custom_message", ...message });
-    },
-    async setModel(model: any) {
+  let s: ReturnType<typeof setupKit>;
+  s = setupKit({
+    env: { XH_BACKUP_MODEL: options.backup ?? "", XH_RESUME_ATTEMPTS: options.attempts ?? "3" },
+    setModel: async (model: any) => {
       if (options.hasKey === false) return false;
-      ctx.model = model;
+      s.ctx.model = model;
       whenSwitching();
       return true;
     },
-  };
-  createXhResilience(pi, {
-    now: () => now,
-    setTimeout: (fn, ms) => {
-      const timer = { at: now + ms, fn };
-      timers.push(timer);
-      return timer;
-    },
-    clearTimeout: (handle) => {
-      const index = timers.indexOf(handle);
-      if (index >= 0) timers.splice(index, 1);
-    },
-    setInterval: () => null,
-    clearInterval: () => {},
-    statFile: () => null,
-    env: { XH_BACKUP_MODEL: options.backup ?? "", XH_RESUME_ATTEMPTS: options.attempts ?? "3" },
   });
-  const emit = async (name: string, event: any = {}) => {
-    for (const handler of handlers.get(name) ?? []) await handler({ type: name, ...event }, ctx);
+  s.ctx.model = MODELS["p/main"];
+  s.ctx.modelRegistry = {
+    find: (provider: string, id: string) => MODELS[provider + "/" + id],
+    getAvailable: () => Object.values(MODELS),
   };
+  s.ctx.getContextUsage = () => ({ tokens: options.tokens ?? 1_000 });
+  const sendMessage = s.fake.pi.sendMessage;
+  s.fake.pi.sendMessage = (message: any, sendOptions: any) => {
+    sendMessage(message, sendOptions);
+    s.branch.push({ type: "custom_message", ...message });
+  };
+  const emit = (name: string, event: any = {}) => s.fake.emit(name, { type: name, ...event }, s.ctx);
   await emit("session_start");
   return {
-    ctx,
-    sent,
-    notices,
+    ctx: s.ctx,
     emit,
     during: (fn: () => void) => { whenSwitching = fn; },
+    get notices() { return s.ui.notifications.map((item) => item.message); },
     /** 这一轮以出错收尾。 */
-    async fail(errorMessage: string, model = `${ctx.model.provider}/${ctx.model.id}`) {
+    async fail(errorMessage: string, model = `${s.ctx.model.provider}/${s.ctx.model.id}`) {
       const [provider, id] = model.split("/");
-      branch.push({ type: "message", message: { role: "assistant", stopReason: "error", errorMessage, provider, model: id, timestamp: now } });
+      pushAssistant(s.branch, { stopReason: "error", errorMessage, provider, model: id, timestamp: s.clock.nowMs }, s.clock.nowMs);
       await emit("agent_settled", { aborted: false });
     },
     /** 走过这么多毫秒，返回这段时间里发出的续跑消息。 */
     advance(ms: number) {
-      const before = sent.length;
-      now += ms;
-      for (const timer of timers.filter((item) => item.at <= now)) {
-        timers.splice(timers.indexOf(timer), 1);
-        timer.fn();
-      }
-      return sent.slice(before);
+      const before = s.fake.messages.length;
+      s.clock.advance(ms);
+      return s.fake.messages.slice(before).map((entry) => entry.message);
     },
   };
 }
@@ -104,7 +71,7 @@ test("额度用完：填了备用模型就立刻换过去继续", async () => {
   assert.equal(s.ctx.model.id, "backup");
   assert.equal(message.details.switchedTo, "p/backup");
   assert.match(message.content, /^原来的模型暂时不能用，已换用 p\/backup 自动续跑。/);
-  assert.deepEqual(s.notices, ["额度用完，已换用 p/backup 继续。"]);
+  assert.deepEqual(s.notices, ["额度用完，已切换到 p/backup 继续。"]);
   await s.fail("402 Insufficient Balance");
   assert.equal(s.advance(600_000).length, 0, "备用模型也用完就停下");
 });

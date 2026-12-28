@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/arbiterEvents.ts
+// extensions/xh-resilience/arbiterEvents.ts
 // The events that can wake the model on their own (task ended, task silent, network resume), and the text sent for
 // them. Pure functions; the queue itself is in arbiter.ts.
 

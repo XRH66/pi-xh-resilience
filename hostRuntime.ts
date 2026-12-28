@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/hostRuntime.ts
+// extensions/xh-resilience/hostRuntime.ts
 // What the parts of this extension share: clock, timers, file and process probes, current settings, and the state
 // of the session they run in. Everything that touches the outside goes through here, so tests can replace it.
 

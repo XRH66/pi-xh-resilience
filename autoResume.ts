@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/autoResume.ts
+// extensions/xh-resilience/autoResume.ts
 // Automatic resume after a model error that passes: network, rate limit, overload (modelErrors.ts). Runs once Pi has
 // fully settled (agent_settled, never agent_end), waits as long as the provider asked or 30 / 60 / 120 s, and keeps
 // the wait in the arbiter state file so a reload or restart does not lose it. When waiting does not help (quota used
@@ -127,11 +127,11 @@ export function createAutoResume(runtime: HostRuntime, arbiter: Arbiter, options
       const switchedTo = await options.switchModel(messageModel(last.message));
       if (mine !== round || runtime.isClosing()) return;
       if (switchedTo !== "") {
-        options.notify(`${REASONS[kind]}，已换用 ${switchedTo} 继续。`);
+        options.notify(`${REASONS[kind]}，已切换到 ${switchedTo} 继续。`);
         schedule({ attempt: Math.min(attempt, max), max, delayMs: 0, erroredAt, dueAt: runtime.nowMs() }, errorMessage, switchedTo);
       } else if (attempt > max) {
-        const advice = kind === "network" ? "请检查网络后点“继续”。" : "请过一会儿点“继续”。";
-        arbiter.addResumeStoppedAlert(`${REASONS[kind]}，自动续跑 ${attempts} 次仍失败，已停下。${advice}`);
+        const advice = kind === "network" ? "请检查网络后选择“继续”。" : "请稍后选择“继续”。";
+        arbiter.addResumeStoppedAlert(`${REASONS[kind]}，自动续跑 ${attempts} 次仍失败，已停止。${advice}`);
       }
     },
     onRestored(branch, nextEnabled) {
@@ -154,7 +154,7 @@ export function createAutoResume(runtime: HostRuntime, arbiter: Arbiter, options
       if (message?.role !== "assistant" || message.stopReason !== "error") return;
       if (errorTimestamp(entry, message, NaN) !== wait.erroredAt) return;
       if (runtime.nowMs() - wait.dueAt >= RESUME_STALE_MS) {
-        arbiter.addResumeStoppedAlert("重启前等着的自动续跑已过期，没有发送。请点“继续”。");
+        arbiter.addResumeStoppedAlert("重启前等待中的自动续跑已过期，未发送。请选择“继续”。");
         return;
       }
       schedule(wait, assistantErrorText(message));

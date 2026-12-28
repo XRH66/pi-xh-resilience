@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/bgTaskInfo.ts
+// extensions/xh-resilience/bgTaskInfo.ts
 // Reads background-task data out of bg_run results, terminal events and notifications (pure functions), and
 // rewrites the completion guidance shown to the model for calls this extension wakes for.
 

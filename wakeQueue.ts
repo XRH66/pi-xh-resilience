@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/wakeQueue.ts
+// extensions/xh-resilience/wakeQueue.ts
 // When to hand the arbiter's queued events to the model: right away, after a short window so tasks that finish
 // together wake it once, or in a catch-up check after a restore.
 

@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/arbiter.ts
+// extensions/xh-resilience/arbiter.ts
 // Per-session wake arbiter: every automatic event (background-task terminal,
 // watchdog stall, resume after a model error) enters one queue. The arbiter decides at turn boundaries whether
 // to send, what to merge, and keeps <piAgentRoot>/xh-arbiter/<sessionId>.json up to date.
@@ -96,9 +96,9 @@ export interface Arbiter {
 
 /** 疑似卡住告警正文；名字与 id 相同时只写一次。 */
 export function stuckAlertText(name: string, id: string): string {
-  if (name === "" || name === id) return "任务「" + id + "」疑似卡住，建议停止";
-  if (id === "") return "任务「" + name + "」疑似卡住，建议停止";
-  return "任务「" + name + "」（" + id + "）疑似卡住，建议停止";
+  if (name === "" || name === id) return "任务“" + id + "”疑似卡住，建议停止";
+  if (id === "") return "任务“" + name + "”疑似卡住，建议停止";
+  return "任务“" + name + "」（" + id + "）疑似卡住，建议停止";
 }
 
 export function unrefTimer(timer: TimerHandle): void {
@@ -358,8 +358,8 @@ export function createArbiter(deps: ArbiterDeps): Arbiter {
 
   function budgetAlertText(): string {
     return autoTurns >= limits.maxAutoTurns
-      ? `自动唤醒连续 ${autoTurns} 轮没有进展，已暂停，等你处理`
-      : `自动唤醒已累计 ${autoTurnsTotal} 轮，已暂停，等你处理`;
+      ? `自动唤醒连续 ${autoTurns} 轮无进展，已暂停，需要处理`
+      : `自动唤醒已累计 ${autoTurnsTotal} 轮，已暂停，需要处理`;
   }
 
   function ensureBudgetAlert(): void {

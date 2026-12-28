@@ -1,4 +1,4 @@
-// starter-slice1/extensions/xh-resilience/testKit.ts
+// extensions/xh-resilience/testKit.ts
 // Shared by the tests of this extension: a clock that moves only when told to, a fake Pi, and a session branch to write to.
 // Every setup gets its own agent folder; the user's is never touched.
 
@@ -63,7 +63,7 @@ export function createFakeClock(start = START) {
   return { clock, deps };
 }
 
-export function createFakePi() {
+export function createFakePi(options: { setModel?: (model: any) => boolean | Promise<boolean> } = {}) {
   const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
   const busHandlers = new Map<string, Array<(payload: any) => any>>();
   const commands = new Map<string, any>();
@@ -86,6 +86,7 @@ export function createFakePi() {
     registerTool: (tool: any) => tools.set(tool.name, tool),
     sendMessage: (message: any, options: any) => messages.push({ message, options }),
     appendEntry: (customType: string, data: any) => entries.push({ customType, data }),
+    ...(options.setModel ? { setModel: options.setModel } : {}),
   };
   async function emit(event: string, payload: any, ctx: any) {
     let lastResult: any;
@@ -117,6 +118,7 @@ export interface SetupOptions {
   userValues?: Record<string, unknown>;
   branch?: any[];
   setTimeout?: (fn: () => void, ms: number) => any;
+  setModel?: (model: any) => boolean | Promise<boolean>;
 }
 
 /** The extension, loaded into a fake Pi. */
@@ -128,7 +130,7 @@ export function setup(options: SetupOptions = {}) {
   const branch: any[] = options.branch ?? [];
   const idle = { value: true };
   const { ctx, ui } = createCtx(branch, "sessionId" in options ? options.sessionId : "sess-1", idle);
-  const fake = createFakePi();
+  const fake = createFakePi({ setModel: options.setModel });
   const logs: string[] = [];
   createXhResilience(fake.pi, {
     ...deps,
