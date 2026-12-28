@@ -1,3 +1,14 @@
+> **本仓库已停止更新，11 个扩展合并到了 [oxherd-extensions](https://github.com/XRH66/oxherd-extensions)。** 换过去要先卸掉这个，否则会加载两遍：
+>
+> ```bash
+> pi remove git:github.com/XRH66/pi-xh-resilience
+> pi install git:github.com/XRH66/oxherd-extensions
+> ```
+>
+> 只想用其中几个，见[新仓库的说明](https://github.com/XRH66/oxherd-extensions#只用其中几个)。
+>
+> This repository is archived. Development continues in [oxherd-extensions](https://github.com/XRH66/oxherd-extensions).
+
 # pi-xh-resilience
 
 > 模型出错后自动续跑、额度用完换备用模型、后台任务卡住告警、多个后台任务结束时合并唤醒。
